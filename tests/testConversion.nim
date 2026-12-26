@@ -20,9 +20,9 @@ suite "Primitives":
     type
       Person = object
         name: string
-    check Person(name: "hello").toIR() == toIR(%* {
+    roundTrip Person(name: "hello"), %* {
       "name": "hello"
-    })
+    }
 
   test "Options allow for missing fields":
     type
@@ -56,8 +56,7 @@ suite "Converters":
       Form = object
         ticked {.convert(conv).}: bool
 
-    check %&Form(ticked: true) == %& %* {"ticked": "yes"}
-    check (%& %* {"ticked": "yes"}).to(Form) == Form(ticked: true)
+    roundTrip Form(ticked: true), %* {"ticked": "yes"}
 
   test "Date converter":
     type
@@ -65,8 +64,7 @@ suite "Converters":
         lastUpdated {.convert(withFormat(iso8601)).}: DateTime
 
     let data = Data(lastUpdated: dateTime(2017, mMar, 30, zone = utc()))
-    check %&data == %& %* {"lastUpdated": "2017-03-30T00:00:00Z"}
-    check (%& %* {"lastUpdated": "2017-03-30T00:00:00Z"}).to(Data) == data
+    roundTrip data, %* {"lastUpdated": "2017-03-30T00:00:00Z"}
 
 suite "Middleware":
   test "Applied at field level":
@@ -74,7 +72,7 @@ suite "Middleware":
       Foo = object
         opt {.apply(@[dropIf[string](f => f != "test")]).}: string
     check %&Foo(opt: "hello") == %& %* {}
-    check %&Foo(opt: "test") == %& %* {"opt": "test"}
+    roundTrip Foo(opt: "test"), %* {"opt": "test"}
 
   test "Applied at proc level":
     type

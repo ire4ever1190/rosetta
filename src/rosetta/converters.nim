@@ -205,16 +205,16 @@ proc fromIR*(inp: IR, res: out object) =
 
       # Get the value. We use void to handle missing keys. Converters
       # can choose to throw or parse (e.g. optionals)
-      let irVal = structFields.getOrDefault(field, IR.Void())
+      var irVal = structFields.getOrDefault(field, IR.Void())
 
       # Apply the middlewares
       # Now run any middlewares attached
       when value.hasCustomPragma(apply):
-        let middlewares = value.getCustomPragmaVal(apply).middlewares
+        let middlewares = value.getCustomPragmaVal(apply)
         for middleware in middlewares:
           if middleware.fromIR != nil:
             {.gcsafe.}:
-              val = middleware.fromIR(val)
+              irVal = middleware.fromIR(irVal)
 
       # Now convert the value into the type
       when value.hasCustomPragma(convert):
