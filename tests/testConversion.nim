@@ -1,0 +1,38 @@
+# This is just an example to get you started. You may wish to put all of your
+# tests into a single file, or separate them into multiple `test1`, `test2`
+# etc. files (better names are recommended, just make sure the name starts with
+# the letter 't').
+#
+# To run these tests, simply execute `nimble test`.
+
+import std/[unittest, json]
+
+import rosetta
+
+suite "Primitives":
+  test "Can convert basic object":
+    type
+      Person = object
+        name: string
+    check Person(name: "hello").toIR() == toIR(%* {
+      "name": "hello"
+    })
+
+suite "Converters":
+  test "Can apply custom converter to a field":
+    proc fromStringBool(inp: bool): IR =
+      %& (if inp: "yes" else: "no")
+    proc toStringBool(inp: IR): bool =
+      case inp
+      of String(val):
+        val == "yes"
+      else:
+        raise (ref ValueError)(msg: "Expected string")
+
+    const conv = Converter[bool](convertFrom: fromStringBool, convertTo: toStringBool)
+
+    type
+      Form = object
+        ticked {.convert(conv).}: bool
+
+    check %&Form(ticked: true) == %& %* {"ticked": "yes"}
