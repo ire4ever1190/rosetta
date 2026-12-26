@@ -2,7 +2,7 @@
 ## These are used to convert native Nim types to/from [IR]
 
 import pkg/casserole
-import std/[tables, json]
+import std/[tables, json, macros]
 import ./common
 
 
@@ -46,7 +46,12 @@ proc toIR*[V](inp: SomeTable[string, V]): IR =
 proc toIR*(inp: object): IR =
   var res = initTable[string, IR]()
   for field, value in inp.fieldPairs():
-    res[field] = value.toIR()
+    when value.hasCustomPragma(convert):
+      {.gcsafe.}: # Happens at compile time
+        const conv = value.getCustomPragmaVal(convert).conv.convertFrom
+        res[field] = conv(value)
+    else:
+      res[field] = value.toIR()
   IR.Struct(res)
 
 proc toIR*(inp: JsonNode): IR =
