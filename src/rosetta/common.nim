@@ -21,10 +21,11 @@ type
     of Seq:
      items: seq[IR]
     of Nil: discard
+    of Void: discard
 
   Middleware* = object
-    convertFrom*: proc (inp: IR): IR
-    convertTo*: proc (inp: IR): IR
+    fromIR*: proc (inp: IR): IR ## Function to apply when converting from IR
+    toIR*: proc (inp: IR): IR ## Middleware to apply when converting to IR
 
   Converter*[T] = object
     convertFrom*: proc (inp: T): IR

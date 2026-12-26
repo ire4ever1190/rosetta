@@ -5,9 +5,15 @@
 #
 # To run these tests, simply execute `nimble test`.
 
-import std/[unittest, json, times]
+import std/[unittest, json, times, options, sugar]
 
 import rosetta
+
+proc roundTrip[T](inp: T, expected: JsonNode) =
+  ## Tests that a type gets converted correctly and can round trip
+  ## back into itself
+  check %&inp == %&expected
+  check to(%& inp, T) == inp
 
 suite "Primitives":
   test "Can convert basic object":
@@ -17,6 +23,21 @@ suite "Primitives":
     check Person(name: "hello").toIR() == toIR(%* {
       "name": "hello"
     })
+
+  test "Options allow for missing fields":
+    type
+      Data = object
+        val: Option[string]
+    # When missing, its dropped
+    roundTrip(
+      Data(val: none(string)),
+      %* {}
+    )
+    # When exists, is kept
+    roundTrip(
+      Data(val: some "hello"),
+      %* {"val": "hello"}
+    )
 
 suite "Converters":
   test "Can apply custom converter to a field":
@@ -46,3 +67,11 @@ suite "Converters":
     let data = Data(lastUpdated: dateTime(2017, mMar, 30, zone = utc()))
     check %&data == %& %* {"lastUpdated": "2017-03-30T00:00:00Z"}
     check (%& %* {"lastUpdated": "2017-03-30T00:00:00Z"}).to(Data) == data
+
+suite "Middleware":
+  test "Applied at field level":
+    type
+      Foo = object
+        opt {.apply(@[dropIf[string](f => f != "test")]).}: string
+    check %&Foo(opt: "hello") == %& %* {}
+    check %&Foo(opt: "test") == %& %* {"opt": "test"}

@@ -2,7 +2,7 @@
 ## These are used to convert native Nim types to/from [IR]
 
 import pkg/casserole
-import std/[tables, json, macros]
+import std/[tables, json, macros, options]
 import ./common
 
 
@@ -12,6 +12,7 @@ proc toIR*[K, V](inp: SomeTable[K, V]): IR {.gcsafe.}
 proc toIR*[V](inp: SomeTable[string, V]): IR {.gcsafe.}
 proc toIR*[T](inp: seq[T]): IR {.gcsafe.}
 proc toIR*(inp: object): IR {.gcsafe.}
+proc toIR*[T](inp: Option[T]): IR {.gcsafe.}
 
 proc toIR*(inp: string): IR =
   IR.String(inp)
@@ -46,12 +47,26 @@ proc toIR*[V](inp: SomeTable[string, V]): IR =
 proc toIR*(inp: object): IR =
   var res = initTable[string, IR]()
   for field, value in inp.fieldPairs():
-    when value.hasCustomPragma(convert):
-      {.gcsafe.}: # Happens at compile time
-        const conv = value.getCustomPragmaVal(convert).conv.convertFrom
-        res[field] = conv(value)
+    # First converter, using any custom converter applied
+    var val = when value.hasCustomPragma(convert):
+        {.gcsafe.}: # Happens at compile time
+          const conv = value.getCustomPragmaVal(convert).conv.convertFrom
+          conv(value)
+      else:
+        value.toIR()
+    # Now run any middlewares attached
+    when value.hasCustomPragma(apply):
+      let middlewares: seq[Middleware] = value.getCustomPragmaVal(apply)
+      for middleware in middlewares:
+        if middleware.toIR != nil:
+          {.gcsafe.}:
+            val = middleware.toIR(val)
+
+    # Throw out voids early
+    if Void ?== val:
+      discard
     else:
-      res[field] = value.toIR()
+      res[field] = val
   IR.Struct(res)
 
 proc toIR*(inp: JsonNode): IR =
@@ -71,6 +86,12 @@ proc toIR*(inp: JsonNode): IR =
   of JObject(val):
     val.toIR()
 
+proc toIR*[T](inp: Option[T]): IR =
+  if Some(val) ?== inp:
+    return val.toIR()
+  else:
+    IR.Void()
+
 proc `%&`*(inp: auto): IR =
   toIR(inp)
 
@@ -82,6 +103,7 @@ proc fromIR*[K, V](inp: IR, res: out SomeTable[K, V]) {.gcsafe.}
 proc fromIR*[V](inp: IR, res: out SomeTable[string, V]) {.gcsafe.}
 proc fromIR*[T](inp: IR, res: out seq[T]) {.gcsafe.}
 proc fromIR*(inp: IR, res: out object) {.gcsafe.}
+proc fromIR*[T](inp: IR, res: out Option[T]) {.gcsafe.}
 
 proc fromIR*(inp: IR, str: out string) =
   case inp
@@ -110,6 +132,17 @@ proc fromIR*(inp: IR, res: out int) =
     res = val
   else:
     raise (ref ValueError)(msg: "Expected int")
+
+proc fromIR*[T](inp: IR, res: out Option[T]) =
+  case inp
+  of Nil():
+    res = none(T)
+  of Void():
+    res = none(T)
+  else:
+    var val: T
+    inp.fromIR(val)
+    res = some val
 
 proc fromIR*[T](inp: IR, res: out seq[T]) =
   case inp
@@ -149,12 +182,27 @@ proc fromIR*(inp: IR, res: out object) =
   of Struct(structFields):
     res = default(typeof(res))
     for field, value in res.fieldPairs():
+
+      # Get the value. We use void to handle missing keys. Converters
+      # can choose to throw or parse (e.g. optionals)
+      let irVal = structFields.getOrDefault(field, IR.Void())
+
+      # Apply the middlewares
+      # Now run any middlewares attached
+      when value.hasCustomPragma(apply):
+        let middlewares = value.getCustomPragmaVal(apply).middlewares
+        for middleware in middlewares:
+          if middleware.fromIR != nil:
+            {.gcsafe.}:
+              val = middleware.fromIR(val)
+
+      # Now convert the value into the type
       when value.hasCustomPragma(convert):
         {.gcsafe.}: # Happens at compile time
           const conv = value.getCustomPragmaVal(convert).conv.convertTo
-          value = conv(structFields[field])
+          value = conv(irVal)
       else:
-        structFields[field].fromIR(value)
+        irVal.fromIR(value)
   else:
     raise (ref ValueError)(msg: "Expected struct")
 
@@ -177,6 +225,8 @@ proc fromIR*(inp: IR, res: out JsonNode) =
   of Table:
     res = newJObject()
     for key, value in inp.table[0]:
+      if Void() ?== value:
+        continue
       var convertedKey: string
       key.fromIR(convertedKey)
       var convertedValue: JsonNode
@@ -185,11 +235,16 @@ proc fromIR*(inp: IR, res: out JsonNode) =
   of Seq(seqValues):
     res = newJArray()
     for item in seqValues:
+      if Void() ?== item:
+        continue
       var convertedValue: JsonNode
       item.fromIR(convertedValue)
       res.add(convertedValue)
   of Nil:
     res = newJNull()
+  of Void:
+    raise (ref ValueError)(msg: "Shouldn't have got here...")
 
 proc to*[T](ir: IR, typ: typedesc[T]): T =
+  ## Helper to convert form [IR] into `typ` (Just like `to` in `std/json`)
   ir.fromIR(result)

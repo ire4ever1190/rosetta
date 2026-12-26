@@ -1,6 +1,6 @@
 ## Contains builtin middlewares and converters
 
-import std/times
+import std/[times, sugar, strtabs]
 import ./[common, converters]
 
 const
@@ -22,3 +22,20 @@ proc withFormat*(format: static[string]): Converter[DateTime] =
     convertFrom: convertFrom,
     convertTo: convertTo
   )
+
+proc dropIf*[T](filter: proc (inp: T): bool): Middleware =
+  ## Middleware that drops a field if `filter` returns true
+  proc toIR(inp: IR): IR =
+    if filter(inp.to(T)):
+      IR.Void()
+    else:
+      inp
+
+  Middleware(
+    toIR: toIR,
+    fromIR: nil
+  )
+
+template renamer*(mapping: seq[(string, string)]): Middleware =
+  ## Renames fields
+  Middleware()
