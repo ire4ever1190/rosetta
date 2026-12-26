@@ -5,7 +5,7 @@
 #
 # To run these tests, simply execute `nimble test`.
 
-import std/[unittest, json]
+import std/[unittest, json, times]
 
 import rosetta
 
@@ -36,3 +36,13 @@ suite "Converters":
         ticked {.convert(conv).}: bool
 
     check %&Form(ticked: true) == %& %* {"ticked": "yes"}
+    check (%& %* {"ticked": "yes"}).to(Form) == Form(ticked: true)
+
+  test "Date converter":
+    type
+      Data = object
+        lastUpdated {.convert(withFormat(iso8601)).}: DateTime
+
+    let data = Data(lastUpdated: dateTime(2017, mMar, 30, zone = utc()))
+    check %&data == %& %* {"lastUpdated": "2017-03-30T00:00:00Z"}
+    check (%& %* {"lastUpdated": "2017-03-30T00:00:00Z"}).to(Data) == data

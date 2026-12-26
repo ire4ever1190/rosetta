@@ -71,12 +71,125 @@ proc toIR*(inp: JsonNode): IR =
   of JObject(val):
     val.toIR()
 
+proc `%&`*(inp: auto): IR =
+  toIR(inp)
+
+# Now all the functions to convert from IR
+
+# Container types need to be predeclared so they can contain each other
+proc fromIR*(inp: IR, res: out JsonNode) {.gcsafe.}
+proc fromIR*[K, V](inp: IR, res: out SomeTable[K, V]) {.gcsafe.}
+proc fromIR*[V](inp: IR, res: out SomeTable[string, V]) {.gcsafe.}
+proc fromIR*[T](inp: IR, res: out seq[T]) {.gcsafe.}
+proc fromIR*(inp: IR, res: out object) {.gcsafe.}
+
 proc fromIR*(inp: IR, str: out string) =
   case inp
   of String(val):
     str = val
   else:
-    raise (ref ValueError)(msg: "Expectd string")
+    raise (ref ValueError)(msg: "Expected string")
 
-proc `%&`*(inp: auto): IR =
-  toIR(inp)
+proc fromIR*(inp: IR, res: out float) =
+  case inp
+  of Float(val):
+    res = val
+  else:
+    raise (ref ValueError)(msg: "Expected float")
+
+proc fromIR*(inp: IR, res: out bool) =
+  case inp
+  of Bool(val):
+    res = val
+  else:
+    raise (ref ValueError)(msg: "Expected bool")
+
+proc fromIR*(inp: IR, res: out int) =
+  case inp
+  of Int(val):
+    res = val
+  else:
+    raise (ref ValueError)(msg: "Expected int")
+
+proc fromIR*[T](inp: IR, res: out seq[T]) =
+  case inp
+  of Seq(seqValues):
+    res = newSeq[T](seqValues.len)
+    for i, item in seqValues:
+      item.fromIR(res[i])
+  else:
+    raise (ref ValueError)(msg: "Expected sequence")
+
+proc fromIR*[K, V](inp: IR, res: out SomeTable[K, V]) =
+  case inp.kind
+  of Table:
+    res = default(typeof(res))
+    for key, value in inp.table[0]:
+      var convertedKey: K
+      var convertedValue: V
+      key.fromIR(convertedKey)
+      value.fromIR(convertedValue)
+      res[convertedKey] = convertedValue
+  else:
+    raise (ref ValueError)(msg: "Expected table")
+
+proc fromIR*[V](inp: IR, res: out SomeTable[string, V]) =
+  case inp
+  of Struct(structFields):
+    res = default(typeof(res))
+    for key, value in structFields:
+      var convertedValue: V
+      value.fromIR(convertedValue)
+      res[key] = convertedValue
+  else:
+    raise (ref ValueError)(msg: "Expected struct")
+
+proc fromIR*(inp: IR, res: out object) =
+  case inp
+  of Struct(structFields):
+    res = default(typeof(res))
+    for field, value in res.fieldPairs():
+      when value.hasCustomPragma(convert):
+        {.gcsafe.}: # Happens at compile time
+          const conv = value.getCustomPragmaVal(convert).conv.convertTo
+          value = conv(structFields[field])
+      else:
+        structFields[field].fromIR(value)
+  else:
+    raise (ref ValueError)(msg: "Expected struct")
+
+proc fromIR*(inp: IR, res: out JsonNode) =
+  case inp
+  of String(val):
+    res = newJString(val)
+  of Bool(val):
+    res = newJBool(val)
+  of Int(val):
+    res = newJInt(val)
+  of Float(val):
+    res = newJFloat(val)
+  of Struct(structFields):
+    res = newJObject()
+    for key, value in structFields:
+      var convertedValue: JsonNode
+      value.fromIR(convertedValue)
+      res[key] = convertedValue
+  of Table:
+    res = newJObject()
+    for key, value in inp.table[0]:
+      var convertedKey: string
+      key.fromIR(convertedKey)
+      var convertedValue: JsonNode
+      value.fromIR(convertedValue)
+      res[convertedKey] = convertedValue
+  of Seq(seqValues):
+    res = newJArray()
+    for item in seqValues:
+      var convertedValue: JsonNode
+      item.fromIR(convertedValue)
+      res.add(convertedValue)
+  of Nil:
+    res = newJNull()
+
+proc to*[T](ir: IR, typ: typedesc[T]): T =
+  ir.fromIR(result)
