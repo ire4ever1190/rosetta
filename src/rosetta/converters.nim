@@ -2,7 +2,7 @@
 ## These are used to convert native Nim types to/from [IR]
 
 import pkg/casserole
-import std/[tables, json, macros, options]
+import std/[tables, json, macros, options, strformat]
 import ./common
 
 
@@ -67,7 +67,17 @@ proc toIR*(inp: object): IR =
       discard
     else:
       res[field] = val
-  IR.Struct(res)
+
+  result =  IR.Struct(res)
+
+  # Now run any middlewares that apply to the whole struct
+  when inp.hasCustomPragma(apply):
+    let middlewares: seq[Middleware] = inp.getCustomPragmaVal(apply)
+    for middleware in middlewares:
+      if middleware.toIR != nil:
+        {.gcsafe.}:
+          result = middleware.toIR(result)
+
 
 proc toIR*(inp: JsonNode): IR =
   case inp
@@ -110,7 +120,7 @@ proc fromIR*(inp: IR, str: out string) =
   of String(val):
     str = val
   else:
-    raise (ref ValueError)(msg: "Expected string")
+    raise (ref ValueError)(msg: fmt"Expected string, got {inp.currentBranch()}")
 
 proc fromIR*(inp: IR, res: out float) =
   case inp
@@ -178,6 +188,16 @@ proc fromIR*[V](inp: IR, res: out SomeTable[string, V]) =
     raise (ref ValueError)(msg: "Expected struct")
 
 proc fromIR*(inp: IR, res: out object) =
+  # Now run any middlewares that apply to the whole struct
+  var inp = inp
+  type T = typeof res
+  when T.hasCustomPragma(apply):
+    let middlewares: seq[Middleware] = T.getCustomPragmaVal(apply)
+    for middleware in middlewares:
+      if middleware.fromIR != nil:
+        {.gcsafe.}:
+          inp = middleware.fromIR(inp)
+
   case inp
   of Struct(structFields):
     res = default(typeof(res))

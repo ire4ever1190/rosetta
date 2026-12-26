@@ -36,6 +36,48 @@ proc dropIf*[T](filter: proc (inp: T): bool): Middleware =
     fromIR: nil
   )
 
-template renamer*(mapping: seq[(string, string)]): Middleware =
-  ## Renames fields
-  Middleware()
+proc rename*(inMapper: string -> string, outMapper: string -> string): Middleware =
+  ## Renames fields according to the mappers.
+  ## - `inMapper` runs before converting the object to a Nim type
+  ## - `outMapper` runs after converting Nim type to [IR]
+  proc toIR(inp: IR): IR =
+    case inp
+    of Struct(vals):
+      var output = initTable[string, IR]()
+      for key, value in vals:
+        output[outMapper(key)] = value
+      IR.Struct(output)
+    else:
+      raise (ref ValueError)(msg: "Expected a struct")
+
+  proc fromIR(inp: IR): IR =
+    case inp
+    of Struct(vals):
+      var output = initTable[string, IR]()
+      for key, value in vals:
+        output[inMapper(key)] = value
+      IR.Struct(output)
+    else:
+      raise (ref ValueError)(msg: "Expected a struct")
+
+  Middleware(
+    toIR: toIR,
+    fromIR: fromIR
+  )
+
+proc rename*(mapping: openArray[(string, string)]): Middleware =
+  ## Renames fields accordng to a `nim <-> IR` mapping
+  let mapping = @mapping
+  proc inMapper(inp: string): string =
+    for (newKey, expected) in mapping:
+      if inp == expected:
+        return newKey
+    inp
+
+  proc outMapper(inp: string): string =
+    for (expected, newKey) in mapping:
+      if inp == expected:
+        return newKey
+    inp
+
+  rename(inMapper, outMapper)

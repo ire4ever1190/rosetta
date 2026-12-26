@@ -9,7 +9,7 @@ import std/[unittest, json, times, options, sugar]
 
 import rosetta
 
-proc roundTrip[T](inp: T, expected: JsonNode) =
+template roundTrip[T](inp: T, expected: JsonNode) =
   ## Tests that a type gets converted correctly and can round trip
   ## back into itself
   check %&inp == %&expected
@@ -75,3 +75,10 @@ suite "Middleware":
         opt {.apply(@[dropIf[string](f => f != "test")]).}: string
     check %&Foo(opt: "hello") == %& %* {}
     check %&Foo(opt: "test") == %& %* {"opt": "test"}
+
+  test "Applied at proc level":
+    type
+      Foo {.apply(@[rename(@{"kind": "type"})]).}= object
+        kind: string
+
+    roundTrip Foo(kind: "push"), %* {"type": "push"}
