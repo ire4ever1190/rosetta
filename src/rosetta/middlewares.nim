@@ -81,3 +81,7 @@ proc rename*(mapping: openArray[(string, string)]): Middleware =
     inp
 
   rename(inMapper, outMapper)
+
+proc useType*(): Middleware =
+  ## Returns a middleware that allows maps any field named `kind` to `type`
+  rename({"kind": "type"})

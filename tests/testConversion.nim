@@ -78,7 +78,7 @@ suite "Middleware":
 
   test "Applied at proc level":
     type
-      Foo {.apply(@[rename(@{"kind": "type"})]).}= object
+      Foo {.apply(@[useType()]).}= object
         kind: string
 
     roundTrip Foo(kind: "push"), %* {"type": "push"}
