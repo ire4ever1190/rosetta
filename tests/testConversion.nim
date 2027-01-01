@@ -39,6 +39,18 @@ suite "Primitives":
       %* {"val": "hello"}
     )
 
+  test "Can handle case objects":
+    type
+      Foo = object
+        case hasValue: bool
+        of true:
+          val: int
+        of false: discard
+    proc `==`(a, b: Foo): bool =
+      (a.hasValue and b.hasValue and a.val == b.val) or not (a.hasValue or b.hasValue)
+    roundTrip(Foo(hasValue: true, val: 1), %* {"hasValue": true, "val": 1})
+    roundTrip(Foo(hasValue: false), %* {"hasValue": false})
+
 suite "Converters":
   test "Can apply custom converter to a field":
     proc fromStringBool(inp: bool): IR =

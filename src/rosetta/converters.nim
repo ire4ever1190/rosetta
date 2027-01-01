@@ -2,7 +2,7 @@
 ## These are used to convert native Nim types to/from [IR]
 
 import pkg/casserole
-import std/[tables, json, macros, options, strformat]
+import std/[tables, json, macros, options, strformat, jsonutils {.all.}]
 import ./common
 
 
@@ -187,6 +187,57 @@ proc fromIR*[V](inp: IR, res: out SomeTable[string, V]) =
   else:
     raise (ref ValueError)(msg: "Expected struct")
 
+proc structFromIR(structFields: Table[string, IR], res: out object, ignore: static[seq[string]]) =
+  ## Reads a struct from IR. Doesn't assign fields that are in the `ignore` list
+  for field, value in res.fieldPairs():
+    # Get the value. We use void to handle missing keys. Converters
+    # can choose to throw or parse (e.g. optionals)
+    var irVal = structFields.getOrDefault(field, IR.Void())
+
+    # Apply the middlewares
+    # Now run any middlewares attached
+    when value.hasCustomPragma(apply):
+      let middlewares = value.getCustomPragmaVal(apply)
+      for middleware in middlewares:
+        if middleware.fromIR != nil:
+          {.gcsafe.}:
+            irVal = middleware.fromIR(irVal)
+
+    # Now convert the value into the type
+    when value.hasCustomPragma(convert):
+      {.gcsafe.}: # Happens at compile time
+        const conv = value.getCustomPragmaVal(convert).conv.convertTo
+        value = conv(irVal)
+    else:
+      # Only assignment is mutable, Nim bug
+      var v = value
+      irVal.fromIR(v)
+      value = v
+
+macro initCaseObjectInternal(T: typedesc, fun: untyped): untyped =
+  ## does the minimum to construct a valid case object, only initializing
+  ## the discriminant fields. Adapted from `std/jsonutils`
+  var a = T.getTypeImpl
+  doAssert a.kind == nnkBracketExpr
+  let sym = a[1]
+  let t = sym.getTypeImpl
+  var t2: NimNode
+  case t.kind
+  of nnkObjectTy: t2 = t[2]
+  of nnkRefTy: t2 = t[0].getTypeImpl[2]
+  else: raiseAssert $t.kind # xxx `nnkPtrTy` could be handled too
+  doAssert t2.kind == nnkRecList
+  result = newTree(nnkObjConstr)
+  result.add T
+  for ti in t2:
+    if ti.kind == nnkRecCase:
+      let key = ti[0][0]
+      let typ = ti[0][1]
+      let key2 = key.strVal
+      let val = quote do:
+        `fun`(`key2`, `T`.`key`)
+      result.add newTree(nnkExprColonExpr, key, val)
+
 proc fromIR*(inp: IR, res: out object) =
   # Now run any middlewares that apply to the whole struct
   var inp = inp
@@ -200,29 +251,26 @@ proc fromIR*(inp: IR, res: out object) =
 
   case inp
   of Struct(structFields):
-    res = default(typeof(res))
-    for field, value in res.fieldPairs():
+    const discFields = getDiscriminants(typeof(res))
+    when discFields.len == 0:
+      res = default(typeof(res))
+      structFromIr(structFields, res, discFields)
+    else:
+      # We need to initialise the discriminats first
+      template fun(key: string, field: untyped): untyped =
+        let irVal = structFields[key]
+        when field.hasCustomPragma(convert):
+          {.gcsafe.}: # Happens at compile time
+            const conv = field.getCustomPragmaVal(convert).conv.convertTo
+            conv(irVal)
+        else:
+          # Only assignment is mutable, Nim bug
+          var v: field
+          irVal.fromIR(v)
+          v
+      res = initCaseObjectInternal(typeof(res), fun)
+      structFromIR(structFields, res, discFields)
 
-      # Get the value. We use void to handle missing keys. Converters
-      # can choose to throw or parse (e.g. optionals)
-      var irVal = structFields.getOrDefault(field, IR.Void())
-
-      # Apply the middlewares
-      # Now run any middlewares attached
-      when value.hasCustomPragma(apply):
-        let middlewares = value.getCustomPragmaVal(apply)
-        for middleware in middlewares:
-          if middleware.fromIR != nil:
-            {.gcsafe.}:
-              irVal = middleware.fromIR(irVal)
-
-      # Now convert the value into the type
-      when value.hasCustomPragma(convert):
-        {.gcsafe.}: # Happens at compile time
-          const conv = value.getCustomPragmaVal(convert).conv.convertTo
-          value = conv(irVal)
-      else:
-        irVal.fromIR(value)
   else:
     raise (ref ValueError)(msg: "Expected struct")
 
